@@ -4,6 +4,7 @@ export type Account = {
   id_client: number;
   name: string;
   email: string;
+  role: "customer" | "admin";
 };
 export type Registration = { name: string; email: string; password: string };
 export type Hasher = (password: string, salt: string) => Promise<string>;
@@ -11,7 +12,7 @@ export const ownerFor = (user: Account | null) =>
   user ? `user:${user.id}` : "guest";
 export const currentUser = (db: SQLiteDatabase) =>
   db.getFirstAsync<Account>(
-    `SELECT a.id,a.id_client,a.name,a.email FROM mobile_account a JOIN mobile_settings s ON s.key='session' AND s.value=CAST(a.id AS TEXT)`,
+    `SELECT a.id,a.id_client,a.name,a.email,a.role FROM mobile_account a JOIN mobile_settings s ON s.key='session' AND s.value=CAST(a.id AS TEXT)`,
   );
 function cleanEmail(email: string) {
   const value = email.trim().toLowerCase();
@@ -100,4 +101,19 @@ export async function login(
 }
 export async function logout(db: SQLiteDatabase) {
   await db.runAsync("DELETE FROM mobile_settings WHERE key='session'");
+}
+
+export async function activateAdmin(
+  db: SQLiteDatabase,
+  digest: string,
+  expected?: string,
+) {
+  if (!expected || digest !== expected)
+    throw new Error("Неверный ключ администратора.");
+  const result = await db.runAsync(
+    "UPDATE mobile_account SET role='admin' WHERE CAST(id AS TEXT)=(SELECT value FROM mobile_settings WHERE key='session') AND NOT EXISTS (SELECT 1 FROM mobile_account WHERE role='admin')",
+  );
+  if (!result.changes)
+    throw new Error("Администратор уже назначен или вы не вошли в аккаунт.");
+  return true;
 }

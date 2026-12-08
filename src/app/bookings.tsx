@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Text, TextInput, View } from "react-native";
+import { useSQLiteContext } from "expo-sqlite";
+import { FloorPlan } from "../components/FloorPlan";
 import { randomUUID } from "expo-crypto";
 import {
   Button,
@@ -11,7 +13,7 @@ import {
   u,
 } from "../components/ui";
 import { useShop } from "../store/ShopProvider";
-import { capacity } from "../data/bookings";
+import { capacity, occupiedTables } from "../data/bookings";
 function nextDays() {
   return Array.from({ length: 7 }, (_, i) => {
     const d = new Date();
@@ -22,6 +24,7 @@ function nextDays() {
 }
 export default function Bookings() {
   const shop = useShop();
+  const db = useSQLiteContext();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60000);
@@ -35,16 +38,46 @@ export default function Bookings() {
   const [guests, setGuests] = useState(1);
   const [note, setNote] = useState("");
   const request = useRef(randomUUID());
+  const start = new Date(days[day]);
+  start.setHours(hour, 0, 0, 0);
+  const slot = start.toISOString();
+  const [availability, setAvailability] = useState<{
+    slot: string;
+    snapshot: typeof shop.bookings;
+    occupied: number[] | null;
+  }>();
+  const [retry, setRetry] = useState(0);
+  const snapshot = shop.bookings;
+  useEffect(() => {
+    let active = true;
+    occupiedTables(db, new Date(slot))
+      .then((occupied) => {
+        if (active) setAvailability({ slot, snapshot, occupied });
+      })
+      .catch(() => {
+        if (active) setAvailability({ slot, snapshot, occupied: null });
+      });
+    return () => {
+      active = false;
+    };
+  }, [db, slot, snapshot, retry]);
+  const current =
+    availability?.slot === slot && availability.snapshot === snapshot
+      ? availability
+      : undefined;
+  const occupied = current?.occupied;
+  const canBook = !!occupied && !occupied.includes(table);
+
   async function submit() {
-    const d = new Date(days[day]);
-    d.setHours(hour, 0, 0, 0);
+    if (!canBook) return;
     const id = await shop.book({
-      startsAt: d.toISOString(),
+      startsAt: slot,
       table,
       guests,
       note,
       token: request.current,
     });
+    if (!id) setRetry((value) => value + 1);
     if (id) {
       setTab("mine");
       setNote("");
@@ -103,22 +136,30 @@ export default function Bookings() {
               </Text>
             </Card>
             <Card>
-              <Text style={u.heading}>Столик</Text>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                {Object.entries(capacity).map(([id, cap]) => (
-                  <View key={id} style={{ width: "45%", flexGrow: 1 }}>
-                    <Button
-                      title={`№${id} · до ${cap} гостей`}
-                      secondary={table !== Number(id)}
-                      onPress={() => {
-                        setTable(Number(id));
-                        setGuests(Math.min(guests, cap));
-                      }}
-                      disabled={shop.busy}
-                    />
-                  </View>
-                ))}
-              </View>
+              <Text style={u.heading}>Схема зала</Text>
+              {occupied ? (
+                <FloorPlan
+                  occupied={occupied}
+                  selected={table}
+                  disabled={shop.busy}
+                  onSelect={(id) => {
+                    setTable(id);
+                    setGuests(Math.min(guests, capacity[id]));
+                  }}
+                />
+              ) : current ? (
+                <Button
+                  title="Повторить проверку занятости"
+                  onPress={() => setRetry(retry + 1)}
+                />
+              ) : (
+                <Text style={u.muted}>Проверяем занятость столиков…</Text>
+              )}
+              {occupied?.length === Object.keys(capacity).length && (
+                <Text style={u.muted}>
+                  На это время все столики заняты. Выберите другое время.
+                </Text>
+              )}
               <Text style={u.heading}>Количество гостей</Text>
               <Tabs
                 options={Array.from({ length: capacity[table] }, (_, i) => [

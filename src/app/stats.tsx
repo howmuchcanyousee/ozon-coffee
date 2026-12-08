@@ -1,7 +1,14 @@
 import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import { useSQLiteContext } from "expo-sqlite";
-import Svg, { Circle, Rect } from "react-native-svg";
+import Svg, {
+  Circle,
+  G,
+  Line,
+  Polyline,
+  Rect,
+  Text as SvgText,
+} from "react-native-svg";
 import { Button, Card, colors, Screen, Tabs, u } from "../components/ui";
 import { useShop } from "../store/ShopProvider";
 import { money } from "../data/shop";
@@ -21,7 +28,10 @@ function Bars({
         data.map((d, i) => (
           <View key={d.label} style={{ gap: 6 }}>
             <View style={u.row}>
-              <Text style={[u.text, { flex: 1 }]}>{d.label}</Text>
+              <Text style={[u.text, { flex: 1 }]}>
+                {!currency ? `${i + 1}. ` : ""}
+                {d.label}
+              </Text>
               <Text style={u.text}>{currency ? money(d.value) : d.value}</Text>
             </View>
             <Svg
@@ -46,6 +56,88 @@ function Bars({
     </View>
   );
 }
+function Chart({ data, trend }: { data: Metric[]; trend?: boolean }) {
+  if (!data.length) return null;
+  const max = Math.max(1, ...data.map(({ value }) => value));
+  const step = 264 / data.length;
+  const points = data.map(({ value }, i) => ({
+    x: 36 + step * (i + 0.5),
+    y: 145 - (115 * value) / max,
+  }));
+  return (
+    <Svg
+      width="100%"
+      height={180}
+      viewBox="0 0 320 178"
+      accessibilityLabel={
+        trend
+          ? "График суммы заказов по месяцам"
+          : "Столбчатая диаграмма продаж"
+      }
+    >
+      {[0, 0.5, 1].map((part) => {
+        const y = 145 - 115 * part;
+        return (
+          <Line
+            key={part}
+            x1={36}
+            x2={300}
+            y1={y}
+            y2={y}
+            stroke={colors.border}
+          />
+        );
+      })}
+      <Line x1={36} x2={36} y1={30} y2={145} stroke={colors.muted} />
+      <SvgText x={32} y={34} fontSize={10} textAnchor="end" fill={colors.muted}>
+        {trend ? Math.round(max / 100) : max}
+      </SvgText>
+      <SvgText
+        x={32}
+        y={148}
+        fontSize={10}
+        textAnchor="end"
+        fill={colors.muted}
+      >
+        0
+      </SvgText>
+      {trend && (
+        <Polyline
+          points={points.map(({ x, y }) => `${x},${y}`).join(" ")}
+          fill="none"
+          stroke={colors.accent}
+          strokeWidth={3}
+        />
+      )}
+      {points.map(({ x, y }, i) => (
+        <G key={data[i].label}>
+          {trend ? (
+            <Circle cx={x} cy={y} r={4} fill={colors.accent} />
+          ) : (
+            <Rect
+              x={x - step * 0.29}
+              y={y}
+              width={step * 0.58}
+              height={145 - y}
+              rx={3}
+              fill={palette[i % palette.length]}
+            />
+          )}
+          <SvgText
+            x={x}
+            y={164}
+            fontSize={10}
+            textAnchor="middle"
+            fill={colors.muted}
+          >
+            {trend ? data[i].label.slice(2) : i + 1}
+          </SvgText>
+        </G>
+      ))}
+    </Svg>
+  );
+}
+
 function Donut({ data }: { data: Metric[] }) {
   const sum = data.reduce((s, d) => s + d.value, 0);
   const circumference = 2 * Math.PI * 59;
@@ -188,9 +280,15 @@ export default function Stats() {
                   : "Заказы по статусам"}
             </Text>
             {tab === "sales" ? (
-              <Bars data={data.categories} />
+              <>
+                <Chart data={data.categories} />
+                <Bars data={data.categories} />
+              </>
             ) : tab === "revenue" ? (
-              <Bars data={data.revenue} currency />
+              <>
+                <Chart data={data.revenue} trend />
+                <Bars data={data.revenue} currency />
+              </>
             ) : (
               <Donut data={data.statuses} />
             )}

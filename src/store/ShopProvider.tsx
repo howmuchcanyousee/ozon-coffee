@@ -9,7 +9,11 @@ import {
 } from "react";
 import { Alert } from "react-native";
 import { useSQLiteContext } from "expo-sqlite";
-import { randomUUID } from "expo-crypto";
+import {
+  CryptoDigestAlgorithm,
+  digestStringAsync,
+  randomUUID,
+} from "expo-crypto";
 import * as repo from "../data/shop";
 import * as accounts from "../data/accounts";
 import * as reservations from "../data/bookings";
@@ -20,6 +24,7 @@ type Snapshot = {
   orders: repo.Order[];
   user: accounts.Account | null;
   bookings: reservations.Booking[];
+  managed: Awaited<ReturnType<typeof reservations.managedBookings>>;
 };
 type Shop = Snapshot & {
   owner: string;
@@ -36,6 +41,8 @@ type Shop = Snapshot & {
   login: (email: string, password: string) => Promise<number | undefined>;
   logout: () => Promise<void>;
   book: (input: reservations.BookingInput) => Promise<number | undefined>;
+  activateAdmin: (key: string) => Promise<boolean | undefined>;
+  releaseBooking: (id: number) => Promise<void>;
   cancelBooking: (id: number) => Promise<void>;
 };
 const empty: Snapshot = {
@@ -44,6 +51,7 @@ const empty: Snapshot = {
   orders: [],
   user: null,
   bookings: [],
+  managed: [],
 };
 const Context = createContext<Shop | null>(null);
 export function ShopProvider({ children }: { children: ReactNode }) {
@@ -57,13 +65,14 @@ export function ShopProvider({ children }: { children: ReactNode }) {
   const read = useCallback(async () => {
     const user = (await accounts.currentUser(db)) ?? null;
     const owner = accounts.ownerFor(user);
-    const [products, cart, orders, bookings] = await Promise.all([
+    const [products, cart, orders, bookings, managed] = await Promise.all([
       repo.products(db),
       repo.cart(db, owner),
       repo.orders(db, owner),
       reservations.bookings(db, owner),
+      user?.role === "admin" ? reservations.managedBookings(db) : [],
     ]);
-    return { products, cart, orders, user, bookings };
+    return { products, cart, orders, user, bookings, managed };
   }, [db]);
   const refresh = useCallback(async () => {
     setSnapshot(await read());
@@ -159,6 +168,17 @@ export function ShopProvider({ children }: { children: ReactNode }) {
           token: input.token,
         }),
       ),
+    activateAdmin: (key) =>
+      action(async () =>
+        accounts.activateAdmin(
+          db,
+          await digestStringAsync(CryptoDigestAlgorithm.SHA256, key.trim()),
+          process.env.EXPO_PUBLIC_BOOKING_ADMIN_KEY_HASH,
+        ),
+      ),
+    releaseBooking: async (id) => {
+      await action(() => reservations.releaseBooking(db, id));
+    },
     cancelBooking: async (id) => {
       await action(() => reservations.cancelBooking(db, owner, id));
     },

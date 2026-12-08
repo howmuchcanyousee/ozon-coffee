@@ -29,6 +29,43 @@ export const bookings = (db: SQLiteDatabase, owner: string) =>
     "SELECT * FROM mobile_booking WHERE owner=? ORDER BY starts_at DESC",
     owner,
   );
+export const bookingDurationMs = 2 * 60 * 60 * 1000;
+const overlap = "state='active' AND starts_at<? AND ends_at>?";
+
+export async function occupiedTables(db: SQLiteDatabase, startsAt: Date) {
+  const end = new Date(startsAt.getTime() + bookingDurationMs);
+  const rows = await db.getAllAsync<{ table_no: number }>(
+    `SELECT DISTINCT table_no FROM mobile_booking WHERE ${overlap}`,
+    end.toISOString(),
+    startsAt.toISOString(),
+  );
+  return rows.map(({ table_no }) => table_no);
+}
+
+const adminSession = `EXISTS (
+  SELECT 1 FROM mobile_settings s JOIN mobile_account a ON s.value=CAST(a.id AS TEXT)
+  WHERE s.key='session' AND a.role='admin'
+)`;
+
+export const managedBookings = (db: SQLiteDatabase, now = new Date()) =>
+  db.getAllAsync<Booking & { customer: string }>(
+    `SELECT b.*, a.name customer FROM mobile_booking b JOIN mobile_account a
+     ON b.owner='user:' || a.id
+     WHERE b.state='active' AND b.ends_at>? AND ${adminSession}
+     ORDER BY b.starts_at, b.table_no`,
+    now.toISOString(),
+  );
+
+export async function releaseBooking(db: SQLiteDatabase, id: number) {
+  const result = await db.runAsync(
+    `UPDATE mobile_booking SET state='cancelled'
+     WHERE id=? AND state='active' AND ends_at>? AND ${adminSession}`,
+    id,
+    new Date().toISOString(),
+  );
+  if (!result.changes) throw new Error("Бронь недоступна для снятия.");
+}
+
 export async function createBooking(
   db: SQLiteDatabase,
   owner: string,
@@ -44,7 +81,7 @@ export async function createBooking(
     throw new Error("Войдите в аккаунт для бронирования.");
   const start = new Date(input.startsAt);
   const time = start.getTime();
-  const end = new Date(time + 2 * 3600000);
+  const end = new Date(time + bookingDurationMs);
   if (
     !Number.isFinite(time) ||
     time < Date.now() + 15 * 60000 ||
@@ -81,7 +118,7 @@ export async function createBooking(
       return;
     }
     const conflict = await tx.getFirstAsync(
-      "SELECT id FROM mobile_booking WHERE table_no=? AND state='active' AND starts_at<? AND ends_at>?",
+      `SELECT id FROM mobile_booking WHERE table_no=? AND ${overlap}`,
       input.table,
       end.toISOString(),
       start.toISOString(),

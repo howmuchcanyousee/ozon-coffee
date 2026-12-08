@@ -57,6 +57,13 @@ export default function Account() {
             Ваша корзина, заказы и бронирования сохраняются отдельно от других
             пользователей.
           </Text>
+          {(shop.user.role === "admin" ||
+            process.env.EXPO_PUBLIC_BOOKING_ADMIN_KEY_HASH) && (
+            <Button
+              title="Управление бронями"
+              onPress={() => router.push("/booking-admin")}
+            />
+          )}
           <Button title="Мои заказы" onPress={() => router.push("/orders")} />
           <Button
             title="Мои бронирования"

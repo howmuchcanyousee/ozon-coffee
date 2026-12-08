@@ -216,3 +216,43 @@ test("booking rejects partial overlap and permits adjacent time slots", () =>
     assert.ok(next > 0);
     assert.equal((await booking.bookings(db, owner)).length, 2);
   }));
+
+test("administrator alone can view and release another account's active reservation", async () => {
+  await fixture(async (db) => {
+    const customer = await accounts.register(db, alice, fastHash, "salt-a");
+    const id = await booking.createBooking(
+      db,
+      `user:${customer}`,
+      baseBooking(),
+    );
+    assert.deepEqual(await booking.occupiedTables(db, new Date(slot())), [1]);
+    assert.deepEqual(await booking.managedBookings(db), []);
+    await assert.rejects(booking.releaseBooking(db, id));
+    await assert.rejects(accounts.activateAdmin(db, "wrong", "expected"));
+
+    const admin = await accounts.register(db, bob, fastHash, "salt-b");
+    await assert.rejects(
+      booking.createBooking(db, `user:${admin}`, {
+        ...baseBooking(),
+        token: "second-request",
+      }),
+      /уже занят/,
+    );
+    await accounts.activateAdmin(db, "expected", "expected");
+    assert.equal((await accounts.currentUser(db)).role, "admin");
+    assert.deepEqual(
+      (await booking.managedBookings(db)).map((row) => row.id),
+      [id],
+    );
+    await booking.releaseBooking(db, id);
+    assert.deepEqual(await booking.occupiedTables(db, new Date(slot())), []);
+    assert.equal(
+      (await booking.bookings(db, `user:${customer}`))[0].state,
+      "cancelled",
+    );
+
+    await accounts.login(db, alice.email, alice.password, fastHash);
+    await assert.rejects(accounts.activateAdmin(db, "expected", "expected"));
+    assert.deepEqual(await booking.managedBookings(db), []);
+  });
+});

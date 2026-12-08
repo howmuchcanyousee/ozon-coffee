@@ -51,6 +51,14 @@ export async function initialize(db: SQLiteDatabase) {
       table_no INTEGER NOT NULL, guests INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'active',
       note TEXT NOT NULL, token TEXT NOT NULL UNIQUE);
     CREATE INDEX IF NOT EXISTS booking_overlap ON mobile_booking(table_no,state,starts_at,ends_at);`);
+  const accountColumns = await db.getAllAsync<{ name: string }>(
+    "PRAGMA table_info(mobile_account)",
+  );
+  if (!accountColumns.some((c) => c.name === "role")) {
+    await db.execAsync(
+      "ALTER TABLE mobile_account ADD COLUMN role TEXT NOT NULL DEFAULT 'customer' CHECK(role IN ('customer','admin'))",
+    );
+  }
   const cartColumns = await db.getAllAsync<{ name: string }>(
     "PRAGMA table_info(mobile_cart)",
   );
